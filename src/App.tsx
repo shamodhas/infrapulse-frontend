@@ -1,7 +1,10 @@
+// src/App.tsx
 import { useEffect, useState, type FormEvent } from 'react'
 import axios from 'axios'
 
 const API_BASE_URL = 'https://infrapulse-backend.onrender.com'
+const CLIENT_TOKEN =
+  'JPayZIfQHEmhaQzpDfhOld73Q7GFrcxdLwalPus88taEJqfTU3aeHO02gAOeayHf'
 
 interface ProcessItem {
   id: string
@@ -12,40 +15,54 @@ interface ProcessItem {
 export default function App () {
   const [processes, setProcesses] = useState<ProcessItem[]>([])
   const [loading, setLoading] = useState<boolean>(true)
-  const [targetIp, setTargetIp] = useState<string>('')
-  const [sshUser, setSshUser] = useState<string>('root')
-  const [sshKeyOrPass, setSshKeyOrPass] = useState<string>('')
-  const [isConfigured, setIsConfigured] = useState<boolean>(false)
+  const [targetIp, setTargetIp] = useState<string>(
+    localStorage.getItem('targetHost') || ''
+  )
+  const [isConfigured, setIsConfigured] = useState<boolean>(
+    !!localStorage.getItem('targetHost')
+  )
+  const [error, setError] = useState<string | null>(null)
 
   const fetchProcesses = async () => {
     try {
+      setError(null)
       const res = await axios.get(`${API_BASE_URL}/api/containers`, {
         headers: {
-          Authorization: 'Bearer test_client_token',
-          'X-Target-Host': targetIp,
-          'X-SSH-User': sshUser
+          Authorization: `Bearer ${CLIENT_TOKEN}`,
+          'X-Target-Host': targetIp
         }
       })
-      setProcesses(res.data)
-    } catch (err) {
-      console.error('Failed to fetch', err)
+      setProcesses(res.data.containers || res.data)
+    } catch (err: any) {
+      setError(
+        err.response?.data?.error ||
+          'Failed to fetch processes from target host'
+      )
     } finally {
       setLoading(false)
     }
   }
 
   useEffect(() => {
-    if (!isConfigured) return
+    if (!isConfigured || !targetIp) return
     fetchProcesses()
     const interval = setInterval(fetchProcesses, 5000)
     return () => clearInterval(interval)
-  }, [isConfigured])
+  }, [isConfigured, targetIp])
 
   const handleConfigSubmit = (e: FormEvent) => {
     e.preventDefault()
     if (!targetIp) return
+    localStorage.setItem('targetHost', targetIp)
     setIsConfigured(true)
     setLoading(true)
+  }
+
+  const handleChangeTarget = () => {
+    localStorage.removeItem('targetHost')
+    setIsConfigured(false)
+    setTargetIp('')
+    setProcesses([])
   }
 
   const restartProcess = async (id: string) => {
@@ -54,13 +71,13 @@ export default function App () {
         `${API_BASE_URL}/api/containers/${id}/restart`,
         { host: targetIp },
         {
-          headers: { Authorization: 'Bearer test_client_token' }
+          headers: { Authorization: `Bearer ${CLIENT_TOKEN}` }
         }
       )
-      alert(`Action sent for process ${id}`)
+      alert(`Restart command sent for process ${id}`)
       fetchProcesses()
-    } catch (err) {
-      alert('Failed to execute action')
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Failed to execute action')
     }
   }
 
@@ -78,10 +95,11 @@ export default function App () {
         }}
       >
         <h2 style={{ marginBottom: '10px', color: '#333' }}>
-          Target Configuration
+          🚀 InfraPulse Web Dashboard
         </h2>
         <p style={{ fontSize: '14px', color: '#666', marginBottom: '20px' }}>
-          Enter the remote server details to monitor processes dynamically.
+          Enter the remote server target (IP or ngrok URL) to monitor containers
+          dynamically.
         </p>
         <form
           onSubmit={handleConfigSubmit}
@@ -96,65 +114,13 @@ export default function App () {
                 marginBottom: '5px'
               }}
             >
-              Server IP / Host
+              Server Host / IP / ngrok URL
             </label>
             <input
               type='text'
               value={targetIp}
               onChange={e => setTargetIp(e.target.value)}
-              placeholder='192.168.1.50'
-              required
-              style={{
-                width: '100%',
-                padding: '10px',
-                boxSizing: 'border-box',
-                border: '1px solid #ccc',
-                borderRadius: '4px'
-              }}
-            />
-          </div>
-          <div>
-            <label
-              style={{
-                display: 'block',
-                fontSize: '12px',
-                fontWeight: 'bold',
-                marginBottom: '5px'
-              }}
-            >
-              SSH Username
-            </label>
-            <input
-              type='text'
-              value={sshUser}
-              onChange={e => setSshUser(e.target.value)}
-              placeholder='root'
-              required
-              style={{
-                width: '100%',
-                padding: '10px',
-                boxSizing: 'border-box',
-                border: '1px solid #ccc',
-                borderRadius: '4px'
-              }}
-            />
-          </div>
-          <div>
-            <label
-              style={{
-                display: 'block',
-                fontSize: '12px',
-                fontWeight: 'bold',
-                marginBottom: '5px'
-              }}
-            >
-              SSH Password / Key
-            </label>
-            <input
-              type='password'
-              value={sshKeyOrPass}
-              onChange={e => setSshKeyOrPass(e.target.value)}
-              placeholder='••••••••'
+              placeholder='e.g., 192.168.1.50 or xxx.ngrok-free.app'
               required
               style={{
                 width: '100%',
@@ -210,7 +176,7 @@ export default function App () {
           </p>
         </div>
         <button
-          onClick={() => setIsConfigured(false)}
+          onClick={handleChangeTarget}
           style={{
             padding: '8px 16px',
             background: '#6c757d',
@@ -223,6 +189,20 @@ export default function App () {
           Change Target
         </button>
       </div>
+
+      {error && (
+        <div
+          style={{
+            marginTop: '20px',
+            padding: '10px',
+            background: '#f8d7da',
+            color: '#721c24',
+            borderRadius: '4px'
+          }}
+        >
+          Error: {error}
+        </div>
+      )}
 
       {loading ? (
         <p style={{ marginTop: '40px' }}>
@@ -246,47 +226,62 @@ export default function App () {
                 textAlign: 'left'
               }}
             >
-              <th style={{ padding: '10px' }}>PID / ID</th>
+              <th style={{ padding: '10px' }}>ID</th>
               <th style={{ padding: '10px' }}>Name</th>
               <th style={{ padding: '10px' }}>Status</th>
               <th style={{ padding: '10px' }}>Action</th>
             </tr>
           </thead>
           <tbody>
-            {processes.map(p => (
-              <tr key={p.id} style={{ borderBottom: '1px solid #ddd' }}>
-                <td style={{ padding: '10px' }}>{p.id}</td>
-                <td style={{ padding: '10px' }}>{p.name || 'N/A'}</td>
-                <td style={{ padding: '10px' }}>
-                  <span
-                    style={{
-                      padding: '4px 8px',
-                      borderRadius: '4px',
-                      background:
-                        p.status === 'running' ? '#d4edda' : '#f8d7da',
-                      color: p.status === 'running' ? '#155724' : '#721c24'
-                    }}
-                  >
-                    {p.status}
-                  </span>
-                </td>
-                <td style={{ padding: '10px' }}>
-                  <button
-                    onClick={() => restartProcess(p.id)}
-                    style={{
-                      padding: '6px 12px',
-                      background: '#dc3545',
-                      color: '#fff',
-                      border: 'none',
-                      borderRadius: '4px',
-                      cursor: 'pointer'
-                    }}
-                  >
-                    Restart / Signal
-                  </button>
+            {processes.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={4}
+                  style={{
+                    padding: '20px',
+                    textAlign: 'center',
+                    color: '#666'
+                  }}
+                >
+                  No active containers found on this target.
                 </td>
               </tr>
-            ))}
+            ) : (
+              processes.map(p => (
+                <tr key={p.id} style={{ borderBottom: '1px solid #ddd' }}>
+                  <td style={{ padding: '10px' }}>{p.id.substring(0, 12)}</td>
+                  <td style={{ padding: '10px' }}>{p.name || 'N/A'}</td>
+                  <td style={{ padding: '10px' }}>
+                    <span
+                      style={{
+                        padding: '4px 8px',
+                        borderRadius: '4px',
+                        background:
+                          p.status === 'running' ? '#d4edda' : '#f8d7da',
+                        color: p.status === 'running' ? '#155724' : '#721c24'
+                      }}
+                    >
+                      {p.status}
+                    </span>
+                  </td>
+                  <td style={{ padding: '10px' }}>
+                    <button
+                      onClick={() => restartProcess(p.id)}
+                      style={{
+                        padding: '6px 12px',
+                        background: '#dc3545',
+                        color: '#fff',
+                        border: 'none',
+                        borderRadius: '4px',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      Restart
+                    </button>
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       )}
