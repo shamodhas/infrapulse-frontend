@@ -15,11 +15,19 @@ interface ProcessItem {
 export default function App () {
   const [processes, setProcesses] = useState<ProcessItem[]>([])
   const [loading, setLoading] = useState<boolean>(true)
+
   const [targetIp, setTargetIp] = useState<string>(
-    localStorage.getItem('targetHost') || ''
+    localStorage.getItem('targetIp') || ''
   )
+  const [sshUser, setSshUser] = useState<string>(
+    localStorage.getItem('sshUser') || 'root'
+  )
+  const [sshSecret, setSshSecret] = useState<string>(
+    localStorage.getItem('sshSecret') || ''
+  )
+
   const [isConfigured, setIsConfigured] = useState<boolean>(
-    !!localStorage.getItem('targetHost')
+    !!localStorage.getItem('targetIp')
   )
   const [error, setError] = useState<string | null>(null)
 
@@ -29,14 +37,16 @@ export default function App () {
       const res = await axios.get(`${API_BASE_URL}/api/containers`, {
         headers: {
           Authorization: `Bearer ${CLIENT_TOKEN}`,
-          'X-Target-Host': targetIp
+          'X-Target-Host': targetIp,
+          'X-SSH-User': sshUser,
+          'X-SSH-Secret': sshSecret
         }
       })
       setProcesses(res.data.containers || res.data)
     } catch (err: any) {
       setError(
         err.response?.data?.error ||
-          'Failed to fetch processes from target host'
+          'Failed to fetch processes from target host via SSH'
       )
     } finally {
       setLoading(false)
@@ -52,16 +62,22 @@ export default function App () {
 
   const handleConfigSubmit = (e: FormEvent) => {
     e.preventDefault()
-    if (!targetIp) return
-    localStorage.setItem('targetHost', targetIp)
+    if (!targetIp || !sshSecret) return
+    localStorage.setItem('targetIp', targetIp)
+    localStorage.setItem('sshUser', sshUser)
+    localStorage.setItem('sshSecret', sshSecret)
     setIsConfigured(true)
     setLoading(true)
   }
 
   const handleChangeTarget = () => {
-    localStorage.removeItem('targetHost')
+    localStorage.removeItem('targetIp')
+    localStorage.removeItem('sshUser')
+    localStorage.removeItem('sshSecret')
     setIsConfigured(false)
     setTargetIp('')
+    setSshUser('root')
+    setSshSecret('')
     setProcesses([])
   }
 
@@ -69,7 +85,7 @@ export default function App () {
     try {
       await axios.post(
         `${API_BASE_URL}/api/containers/${id}/restart`,
-        { host: targetIp },
+        { host: targetIp, sshUser: sshUser, sshSecret: sshSecret },
         {
           headers: { Authorization: `Bearer ${CLIENT_TOKEN}` }
         }
@@ -85,8 +101,8 @@ export default function App () {
     return (
       <div
         style={{
-          maxWidth: '400px',
-          margin: '80px auto',
+          maxWidth: '420px',
+          margin: '60px auto',
           padding: '30px',
           background: '#fff',
           borderRadius: '8px',
@@ -95,11 +111,11 @@ export default function App () {
         }}
       >
         <h2 style={{ marginBottom: '10px', color: '#333' }}>
-          🚀 InfraPulse Web Dashboard
+          🚀 InfraPulse Remote Monitor
         </h2>
-        <p style={{ fontSize: '14px', color: '#666', marginBottom: '20px' }}>
-          Enter the remote server target (IP or ngrok URL) to monitor containers
-          dynamically.
+        <p style={{ fontSize: '13px', color: '#666', marginBottom: '20px' }}>
+          Enter server credentials to monitor and manage containers securely via
+          SSH.
         </p>
         <form
           onSubmit={handleConfigSubmit}
@@ -114,13 +130,65 @@ export default function App () {
                 marginBottom: '5px'
               }}
             >
-              Server Host / IP / ngrok URL
+              Server IP / Host
             </label>
             <input
               type='text'
               value={targetIp}
               onChange={e => setTargetIp(e.target.value)}
-              placeholder='e.g., 192.168.1.50 or xxx.ngrok-free.app'
+              placeholder='192.168.1.50'
+              required
+              style={{
+                width: '100%',
+                padding: '10px',
+                boxSizing: 'border-box',
+                border: '1px solid #ccc',
+                borderRadius: '4px'
+              }}
+            />
+          </div>
+          <div>
+            <label
+              style={{
+                display: 'block',
+                fontSize: '12px',
+                fontWeight: 'bold',
+                marginBottom: '5px'
+              }}
+            >
+              SSH Username
+            </label>
+            <input
+              type='text'
+              value={sshUser}
+              onChange={e => setSshUser(e.target.value)}
+              placeholder='root'
+              required
+              style={{
+                width: '100%',
+                padding: '10px',
+                boxSizing: 'border-box',
+                border: '1px solid #ccc',
+                borderRadius: '4px'
+              }}
+            />
+          </div>
+          <div>
+            <label
+              style={{
+                display: 'block',
+                fontSize: '12px',
+                fontWeight: 'bold',
+                marginBottom: '5px'
+              }}
+            >
+              SSH Password / Private Key
+            </label>
+            <input
+              type='password'
+              value={sshSecret}
+              onChange={e => setSshSecret(e.target.value)}
+              placeholder='••••••••'
               required
               style={{
                 width: '100%',
@@ -144,7 +212,7 @@ export default function App () {
               marginTop: '10px'
             }}
           >
-            Start Monitoring
+            Connect & Monitor
           </button>
         </form>
       </div>
@@ -172,7 +240,7 @@ export default function App () {
             🚀 InfraPulse Web Dashboard
           </h1>
           <p style={{ margin: '5px 0 0', color: '#666' }}>
-            Connected Target: <strong>{targetIp}</strong>
+            Connected Server: <strong>{targetIp}</strong> ({sshUser})
           </p>
         </div>
         <button
@@ -206,7 +274,7 @@ export default function App () {
 
       {loading ? (
         <p style={{ marginTop: '40px' }}>
-          Connecting and fetching processes from {targetIp}...
+          Connecting via SSH and fetching processes from {targetIp}...
         </p>
       ) : (
         <table
@@ -257,8 +325,15 @@ export default function App () {
                         padding: '4px 8px',
                         borderRadius: '4px',
                         background:
-                          p.status === 'running' ? '#d4edda' : '#f8d7da',
-                        color: p.status === 'running' ? '#155724' : '#721c24'
+                          p.status.toLowerCase().includes('up') ||
+                          p.status === 'running'
+                            ? '#d4edda'
+                            : '#f8d7da',
+                        color:
+                          p.status.toLowerCase().includes('up') ||
+                          p.status === 'running'
+                            ? '#155724'
+                            : '#721c24'
                       }}
                     >
                       {p.status}
